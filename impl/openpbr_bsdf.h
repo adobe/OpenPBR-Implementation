@@ -61,6 +61,12 @@ struct OpenPBR_PreparedBsdf
     vec3 view_direction;
 };
 
+// Returns whether thin-wall mode is in effect.
+bool openpbr_is_thin_walled(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_ResolvedInputs) resolved_inputs)
+{
+    return OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) && resolved_inputs.geometry_thin_walled;
+}
+
 // Returns true if the material requires distinct per-channel (RGB) wavelengths, i.e. when
 // dispersion or thin-film iridescence is active. Call this before openpbr_prepare() to decide
 // whether to generate stochastic RGB wavelengths for the current path.
@@ -70,7 +76,8 @@ bool openpbr_needs_rgb_wavelengths(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_RE
                                                       resolved_inputs.transmission_dispersion_scale > 0.0f &&
                                                       resolved_inputs.transmission_dispersion_abbe_number > 0.0f && resolved_inputs.base_metalness < 1.0f;
     const float thin_film_thickness_nm = resolved_inputs.thin_film_thickness * 1000.0f;
-    const bool needs_rgb_wavelengths_for_thin_film = resolved_inputs.thin_film_weight > 0.0f && thin_film_thickness_nm > 0.0f;
+    const bool needs_rgb_wavelengths_for_thin_film =
+        OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinFilm) && resolved_inputs.thin_film_weight > 0.0f && thin_film_thickness_nm > 0.0f;
     return needs_rgb_wavelengths_for_dispersion || needs_rgb_wavelengths_for_thin_film;
 }
 
@@ -94,6 +101,8 @@ void openpbr_prepare_volume(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenP
     // Some properties are needed regardless of whether volumes are enabled (e.g., thin_wall),
     // while others depend on the volumes_enabled flag.
 
+    const bool thin_walled = openpbr_is_thin_walled(resolved_inputs);
+
     if (volumes_enabled)
     {
         // Zero-initialize volume-derived local variables and thin-wall parameters to avoid unintended use of uninitialized data.
@@ -106,7 +115,7 @@ void openpbr_prepare_volume(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenP
         // Only set the non-zero parameters -- the other parameters are already zero-initialized above.
         if (resolved_inputs.subsurface_weight > 0.0f)
         {
-            if (!resolved_inputs.geometry_thin_walled)
+            if (!thin_walled)
             {
                 subsurface_volume = openpbr_create_subsurface_volume_from_openpbr_params(resolved_inputs.subsurface_radius,
                                                                                          resolved_inputs.subsurface_radius_scale,
@@ -130,7 +139,7 @@ void openpbr_prepare_volume(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenP
         // We can either have an interior volume or a transmission color, but not both.
         if (resolved_inputs.transmission_weight > 0.0f)
         {
-            if (resolved_inputs.transmission_depth == 0.0f || resolved_inputs.geometry_thin_walled)  // special cases
+            if (resolved_inputs.transmission_depth == 0.0f || thin_walled)  // special cases
             {
                 // Handle the special case that occurs:
                 //   - when the transmission depth is zero OR
@@ -176,7 +185,7 @@ void openpbr_prepare_volume(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenP
     }
     else  // !volumes_enabled
     {
-        if (!resolved_inputs.geometry_thin_walled)
+        if (!thin_walled)
         {
             // Zero-initialize the unneeded thin-wall subsurface parameters.
             volume_derived_props.thin_wall_subsurface_color = vec3(0.0f);
@@ -201,7 +210,7 @@ void openpbr_prepare_volume(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenP
         // Handle the special case that occurs when the transmission depth is zero or we're in thin-wall mode.
         // When volumes_enabled is true, transmission_tint is initialized in the "if (volumes_enabled)" branch above.
         // When volumes_enabled is false, transmission_tint is initialized here instead.
-        if (resolved_inputs.transmission_depth == 0.0f || resolved_inputs.geometry_thin_walled)  // special cases
+        if (resolved_inputs.transmission_depth == 0.0f || thin_walled)  // special cases
         {
             volume_derived_props.transmission_tint =
                 resolved_inputs
@@ -301,8 +310,9 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
     // (based on normals, not on IORs) and whether we're inside the object
     // (if there is an interior at all).
     const float cos_theta = dot(view_direction, resolved_inputs.geometry_basis.n);
+    const bool thin_walled = openpbr_is_thin_walled(resolved_inputs);
     const bool back_facing = cos_theta < 0.0f;
-    const bool inside = back_facing && !resolved_inputs.geometry_thin_walled;  // if thin-walled, we always hit from the outside
+    const bool inside = back_facing && !thin_walled;  // if thin-walled, we always hit from the outside
 
     // Calculate normals and TBN bases usable for anisotropic specular reflections.
     // The "_ff" suffix (for "forward-facing" or "face-forwarded") marks normals and bases
@@ -584,7 +594,7 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
     else  // entering
     {
         scale_for_trans_reflection = resolved_inputs.specular_color * trans_including_sss;
-        if (resolved_inputs.geometry_thin_walled)
+        if (thin_walled)
         {
             // In thin-wall mode, we only consider the reflection from the "sss" component, not "trans_including_sss" ("trans" + "sss")
             // because the reflection from the "trans" component is handled separately based on a formula that incorporates the
@@ -653,15 +663,14 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
     // Now, do some necessary calculations and adjustments to weights and IORs.
 
     // Check whether thin-wall mode is enabled to drive subsequent weights.
-    const float thin_wall_weight = resolved_inputs.geometry_thin_walled ? 1.0f : 0.0f;
+    const float thin_wall_weight = thin_walled ? 1.0f : 0.0f;
     const float non_thin_wall_weight = 1.0f - thin_wall_weight;
     const float thin_wall_aware_cos_theta =
-        resolved_inputs.geometry_thin_walled
-            ? abs(cos_theta)
-            : cos_theta;  // A thin wall has no interior, so abs() treats either geometric side as front-facing (positive cosine).
+        thin_walled ? abs(cos_theta)
+                    : cos_theta;  // A thin wall has no interior, so abs() treats either geometric side as front-facing (positive cosine).
 
     const vec3 final_transmission_tint = openpbr_compute_final_transmission_tint(
-        volume_derived_props.transmission_tint, resolved_inputs.geometry_thin_walled, thin_wall_aware_cos_theta, relative_ior_for_refraction);
+        volume_derived_props.transmission_tint, thin_walled, thin_wall_aware_cos_theta, relative_ior_for_refraction);
     const vec3 tinted_trans = trans * final_transmission_tint;
     const vec3 tinted_trans_including_sss = tinted_trans + vec3(sss);
     const vec3 thin_wall_aware_tinted_trans_including_sss = non_thin_wall_weight * tinted_trans_including_sss;
@@ -690,7 +699,7 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
         // Apply dispersion to the absolute IOR below the thin film.
         // TODO: Consider also supporting dispersion for the absolute IOR above the thin film,
         //       which is actually the material's interior IOR when hitting the surface from the inside.
-        if (dispersion > 0.0f)  // if dispersion was enabled above, apply it here too
+        if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinFilm) && dispersion > 0.0f)  // if dispersion was enabled above, apply it here too
         {
             for (int channel = 0; channel < OpenPBR_NumRgbChannels; ++channel)
             {
@@ -715,7 +724,7 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
 
     vec3 thin_wall_specular_reflection_albedo = vec3(0.0f);
     vec3 thin_wall_specular_transmission_albedo = vec3(0.0f);
-    if (resolved_inputs.geometry_thin_walled)
+    if (thin_walled)
     {
         const float window_reflectance = openpbr_thin_wall_fresnel(relative_ior_for_trans_reflection, thin_wall_aware_cos_theta);
         const float window_transmittance = 1.0f - openpbr_thin_wall_fresnel(relative_ior_for_refraction, thin_wall_aware_cos_theta);
@@ -724,18 +733,11 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
         thin_wall_specular_transmission_albedo = tinted_trans * window_transmittance;
     }
 
-    // Set up thin-wall specular-transmission lobe.
-
-    openpbr_initialize_lobe(prepared.fuzz_lobe.coating_lobe.base_lobe.thin_wall_specular_trans_lobe,
-                            normal_ff,
-                            microfacet_distr,  // TODO: Incorporate IOR so blur reduces as IOR approaches 1.
-                            thin_wall_specular_transmission_albedo);
-
     // Calculate values needed for thin-wall subsurface, which is implemented as diffuse reflection + diffuse transmission.
 
     vec3 thin_wall_subsurface_transmission_albedo = vec3(0.0f);
     vec3 thin_wall_subsurface_reflection_albedo = vec3(0.0f);
-    if (resolved_inputs.geometry_thin_walled)
+    if (thin_walled)
     {
         const float thin_wall_subsurface_transmission_proportion = (volume_derived_props.thin_wall_subsurface_anisotropy + 1.0f) * 0.5f;
         const float thin_wall_subsurface_reflection_proportion = 1.0f - thin_wall_subsurface_transmission_proportion;
@@ -745,15 +747,22 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
         thin_wall_subsurface_reflection_albedo = thin_wall_subsurface_albedo * thin_wall_subsurface_reflection_proportion;
     }
 
-    // Set up thin-wall diffuse-transmission lobe.
+    // Set up the thin-wall specular-transmission and diffuse-transmission lobes.
+    if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall))
+    {
+        openpbr_initialize_lobe(prepared.fuzz_lobe.coating_lobe.base_lobe.thin_wall_specular_trans_lobe,
+                                normal_ff,
+                                microfacet_distr,  // TODO: Incorporate IOR so blur reduces as IOR approaches 1.
+                                thin_wall_specular_transmission_albedo);
 
-    openpbr_initialize_lobe(prepared.fuzz_lobe.coating_lobe.base_lobe.thin_wall_diffuse_trans_lobe,
-                            normal_ff,
-                            view_direction,
-                            thin_wall_subsurface_transmission_albedo,
-                            resolved_inputs.base_diffuse_roughness,
-                            specular_alpha,
-                            relative_ior_for_opaque_reflection);
+        openpbr_initialize_lobe(prepared.fuzz_lobe.coating_lobe.base_lobe.thin_wall_diffuse_trans_lobe,
+                                normal_ff,
+                                view_direction,
+                                thin_wall_subsurface_transmission_albedo,
+                                resolved_inputs.base_diffuse_roughness,
+                                specular_alpha,
+                                relative_ior_for_opaque_reflection);
+    }
 
     // Done with thin-wall-specific preparations; specular and diffuse reflection components will be incorporated below.
 
@@ -890,7 +899,7 @@ vec3 openpbr_compute_emission(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(Ope
     // Thin-walled surfaces always emit from both sides (they have no interior).
     const float cos_theta = dot(prepared.view_direction, resolved_inputs.geometry_basis.n);
     const bool back_facing = cos_theta < 0.0f;
-    const bool inside = back_facing && !resolved_inputs.geometry_thin_walled;
+    const bool inside = back_facing && !openpbr_is_thin_walled(resolved_inputs);
     if (inside)
         return vec3(0.0f);
 
@@ -1035,7 +1044,8 @@ vec4 openpbr_translucent_shadow_weight_and_prob(OPENPBR_ADDRESS_SPACE_THREAD OPE
     // Subsurface is not considered translucent in thin-wall mode (because it turns into very diffuse transmission).
     // Trans and SSS are considered translucent only to the degree that they involve smooth refraction
     // (because the whole point of translucent shadows is to avoid difficult refractive caustics).
-    const float subsurface_contribution_to_translucency = resolved_inputs.geometry_thin_walled ? 0.0f : resolved_inputs.subsurface_weight;
+    const bool thin_walled = openpbr_is_thin_walled(resolved_inputs);
+    const float subsurface_contribution_to_translucency = thin_walled ? 0.0f : resolved_inputs.subsurface_weight;
     const float unweighted_translucency = mix(subsurface_contribution_to_translucency, 1.0f, resolved_inputs.transmission_weight);
     const float metal_weighted_translucency = unweighted_translucency * (1.0f - resolved_inputs.base_metalness);
     const float final_translucency = metal_weighted_translucency * (1.0f - resolved_inputs.specular_roughness);
@@ -1054,7 +1064,7 @@ vec4 openpbr_translucent_shadow_weight_and_prob(OPENPBR_ADDRESS_SPACE_THREAD OPE
     // cos_theta is calculated using the view direction.
     // In thin-wall mode, both surfaces have to be passed through in either direction,
     // so we make cos_theta positive so the double Fresnel is always applied.
-    const float thin_wall_aware_cos_theta = resolved_inputs.geometry_thin_walled ? abs(cos_theta) : cos_theta;
+    const float thin_wall_aware_cos_theta = thin_walled ? abs(cos_theta) : cos_theta;
 
     // Always use the external IOR.
     // If light passes through a flat pane of glass, the reflectance at the back surface
@@ -1109,7 +1119,7 @@ vec4 openpbr_translucent_shadow_weight_and_prob(OPENPBR_ADDRESS_SPACE_THREAD OPE
 
     // Incorporate transmission tint (instantaneous absorption) into the trans component if applicable.
     const vec3 final_transmission_tint = openpbr_compute_final_transmission_tint(
-        volume_derived_props.transmission_tint, resolved_inputs.geometry_thin_walled, thin_wall_aware_cos_theta, external_ior);
+        volume_derived_props.transmission_tint, thin_walled, thin_wall_aware_cos_theta, external_ior);
     final_transmission *= mix(vec3(1.0f), final_transmission_tint, resolved_inputs.transmission_weight / unweighted_translucency);
 
     // Pack the vec3 transmission and float probability into a vec4 (legacy behavior).

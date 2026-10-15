@@ -56,6 +56,9 @@ float openpbr_compute_thin_film_presence(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CO
                                              refl_trans_coeff,
                                          const float idoth)
 {
+    if (!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinFilm))
+        return 0.0f;
+
     // Only apply thin film when striking the front of a microfacet (surface normal was faceforwarded but microfacet normal was not).
     if (idoth >= 0.0f)
         return refl_trans_coeff.thin_film_weight * openpbr_thin_film_presence_multiplier(refl_trans_coeff.thin_film_thickness_nm);
@@ -128,7 +131,8 @@ vec3 openpbr_reflection_coefficient(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_R
     // the tranmission is zeroed out in the thin-wall case using scale_for_reflection_for_transparent_part
     // because it is accounted for by an entirely different lobe.
     // TODO: Combine thin film and thin wall in a better way.
-    const vec3 thin_wall_aware_refl_coeff = refl_coeff + refl_trans_coeff.thin_wall_constant_reflection_albedo;
+    const vec3 thin_wall_aware_refl_coeff =
+        OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) ? refl_coeff + refl_trans_coeff.thin_wall_constant_reflection_albedo : refl_coeff;
 
     return thin_wall_aware_refl_coeff;
 }
@@ -248,7 +252,8 @@ openpbr_all_coefficients(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_
     // the tranmission is zeroed out in the thin-wall case using scale_for_reflection_for_transparent_part
     // because it is accounted for by an entirely different lobe.
     // TODO: Combine thin film and thin wall in a better way.
-    const vec3 thin_wall_aware_refl_coeff = refl_coeff + refl_trans_coeff.thin_wall_constant_reflection_albedo;
+    const vec3 thin_wall_aware_refl_coeff =
+        OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) ? refl_coeff + refl_trans_coeff.thin_wall_constant_reflection_albedo : refl_coeff;
 
     return OPENPBR_MAKE_STRUCT_2(OpenPBR_AllCoefficients, thin_wall_aware_refl_coeff, trans_coeff);
 }
