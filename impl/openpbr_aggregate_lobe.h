@@ -38,9 +38,9 @@ OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_InvalidLobeIndex = -1;
 OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_SpecularLobeIndex = 0;
 OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_DielectricMMSLobeIndex = 1;
 OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_MetalMMSLobeIndex = 2;
-OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_DiffuseLobeIndex = 3;
-OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_ThinWallSpecularTransLobeIndex = 4;
-OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_ThinWallDiffuseTransLobeIndex = 5;
+OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_ThinWallSpecularTransLobeIndex = 3;
+OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_ThinWallDiffuseTransLobeIndex = 4;
+OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_DiffuseLobeIndex = 5;
 OPENPBR_CONSTEXPR_GLOBAL int OpenPBR_NumBaseLobes = 6;
 
 struct OpenPBR_AggregateLobe
@@ -67,9 +67,12 @@ int openpbr_select_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_A
         total_weight += lobe.lobe_weights[OpenPBR_DielectricMMSLobeIndex];
     if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic))
         total_weight += lobe.lobe_weights[OpenPBR_MetalMMSLobeIndex];
+    if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall))
+    {
+        total_weight += lobe.lobe_weights[OpenPBR_ThinWallSpecularTransLobeIndex];
+        total_weight += lobe.lobe_weights[OpenPBR_ThinWallDiffuseTransLobeIndex];
+    }
     total_weight += lobe.lobe_weights[OpenPBR_DiffuseLobeIndex];
-    total_weight += lobe.lobe_weights[OpenPBR_ThinWallSpecularTransLobeIndex];
-    total_weight += lobe.lobe_weights[OpenPBR_ThinWallDiffuseTransLobeIndex];
 
     // Abort sampling if total_weight is zero, subnormal, or the minimum normal float.
     // If total_weight were subnormal or equal to OpenPBR_FloatMin, then multiplying rand by
@@ -93,7 +96,9 @@ int openpbr_select_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_A
     {
         // Skip any lobes that are disabled by specialization constants.
         if ((!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableTranslucency) && lobe_index == OpenPBR_DielectricMMSLobeIndex) ||
-            (!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic) && lobe_index == OpenPBR_MetalMMSLobeIndex))
+            (!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic) && lobe_index == OpenPBR_MetalMMSLobeIndex) ||
+            (!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) &&
+             (lobe_index == OpenPBR_ThinWallSpecularTransLobeIndex || lobe_index == OpenPBR_ThinWallDiffuseTransLobeIndex)))
             continue;
 
         selected_lobe_weight = lobe.lobe_weights[lobe_index];
@@ -107,8 +112,8 @@ int openpbr_select_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_A
     }
 
     OPENPBR_CONSTEXPR_LOCAL int OpenPBR_LastLobeIndex = OpenPBR_NumBaseLobes - 1;
-    // The very last lobe is currently the thin-wall diffuse-transmission lobe.
-    OPENPBR_STATIC_ASSERT(OpenPBR_LastLobeIndex == OpenPBR_ThinWallDiffuseTransLobeIndex, "Unexpected lobe index");
+    // The very last lobe is currently the diffuse lobe.
+    OPENPBR_STATIC_ASSERT(OpenPBR_LastLobeIndex == OpenPBR_DiffuseLobeIndex, "Unexpected lobe index");
     selected_lobe_weight = lobe.lobe_weights[OpenPBR_LastLobeIndex];
     // The logic is simplified on the last iteration.
     OPENPBR_ASSERT(weight_so_far + selected_lobe_weight == total_weight, "New sum should be identical to earlier sum");
@@ -129,10 +134,13 @@ void openpbr_initialize_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_INOUT(OpenPBR_
     if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic))
         lobe.lobe_weights[OpenPBR_MetalMMSLobeIndex] = openpbr_estimate_lobe_contribution(lobe.metal_mms_lobe, view_direction, path_throughput);
     lobe.lobe_weights[OpenPBR_DiffuseLobeIndex] = openpbr_estimate_lobe_contribution(lobe.diffuse_lobe, view_direction, path_throughput);
-    lobe.lobe_weights[OpenPBR_ThinWallSpecularTransLobeIndex] =
-        openpbr_estimate_lobe_contribution(lobe.thin_wall_specular_trans_lobe, view_direction, path_throughput);
-    lobe.lobe_weights[OpenPBR_ThinWallDiffuseTransLobeIndex] =
-        openpbr_estimate_lobe_contribution(lobe.thin_wall_diffuse_trans_lobe, view_direction, path_throughput);
+    if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall))
+    {
+        lobe.lobe_weights[OpenPBR_ThinWallSpecularTransLobeIndex] =
+            openpbr_estimate_lobe_contribution(lobe.thin_wall_specular_trans_lobe, view_direction, path_throughput);
+        lobe.lobe_weights[OpenPBR_ThinWallDiffuseTransLobeIndex] =
+            openpbr_estimate_lobe_contribution(lobe.thin_wall_diffuse_trans_lobe, view_direction, path_throughput);
+    }
 }
 
 OpenPBR_BsdfLobeType openpbr_get_lobe_type(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_AggregateLobe) lobe)
@@ -145,8 +153,11 @@ OpenPBR_BsdfLobeType openpbr_get_lobe_type(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_
     if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic))
         result |= openpbr_get_lobe_type(lobe.metal_mms_lobe);
     result |= openpbr_get_lobe_type(lobe.diffuse_lobe);
-    result |= openpbr_get_lobe_type(lobe.thin_wall_specular_trans_lobe);
-    result |= openpbr_get_lobe_type(lobe.thin_wall_diffuse_trans_lobe);
+    if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall))
+    {
+        result |= openpbr_get_lobe_type(lobe.thin_wall_specular_trans_lobe);
+        result |= openpbr_get_lobe_type(lobe.thin_wall_diffuse_trans_lobe);
+    }
 
     return result;
 }
@@ -163,8 +174,13 @@ OpenPBR_DiffuseSpecular openpbr_calculate_lobe_value(OPENPBR_ADDRESS_SPACE_THREA
     if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic))
         result = openpbr_add_diffuse_specular(result, openpbr_calculate_lobe_value(lobe.metal_mms_lobe, view_direction, light_direction));
     result = openpbr_add_diffuse_specular(result, openpbr_calculate_lobe_value(lobe.diffuse_lobe, view_direction, light_direction));
-    result = openpbr_add_diffuse_specular(result, openpbr_calculate_lobe_value(lobe.thin_wall_specular_trans_lobe, view_direction, light_direction));
-    result = openpbr_add_diffuse_specular(result, openpbr_calculate_lobe_value(lobe.thin_wall_diffuse_trans_lobe, view_direction, light_direction));
+    if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall))
+    {
+        result =
+            openpbr_add_diffuse_specular(result, openpbr_calculate_lobe_value(lobe.thin_wall_specular_trans_lobe, view_direction, light_direction));
+        result =
+            openpbr_add_diffuse_specular(result, openpbr_calculate_lobe_value(lobe.thin_wall_diffuse_trans_lobe, view_direction, light_direction));
+    }
 
     return result;
 }
@@ -198,15 +214,18 @@ float openpbr_calculate_lobe_pdf(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(
         sum += weight * openpbr_calculate_lobe_pdf(lobe.diffuse_lobe, view_direction, light_direction);
         total_weight += weight;
     }
+    if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall))
     {
-        const float weight = lobe.lobe_weights[OpenPBR_ThinWallSpecularTransLobeIndex];
-        sum += weight * openpbr_calculate_lobe_pdf(lobe.thin_wall_specular_trans_lobe, view_direction, light_direction);
-        total_weight += weight;
-    }
-    {
-        const float weight = lobe.lobe_weights[OpenPBR_ThinWallDiffuseTransLobeIndex];
-        sum += weight * openpbr_calculate_lobe_pdf(lobe.thin_wall_diffuse_trans_lobe, view_direction, light_direction);
-        total_weight += weight;
+        {
+            const float weight = lobe.lobe_weights[OpenPBR_ThinWallSpecularTransLobeIndex];
+            sum += weight * openpbr_calculate_lobe_pdf(lobe.thin_wall_specular_trans_lobe, view_direction, light_direction);
+            total_weight += weight;
+        }
+        {
+            const float weight = lobe.lobe_weights[OpenPBR_ThinWallDiffuseTransLobeIndex];
+            sum += weight * openpbr_calculate_lobe_pdf(lobe.thin_wall_diffuse_trans_lobe, view_direction, light_direction);
+            total_weight += weight;
+        }
     }
 
     return total_weight > 0.0f ? sum / total_weight : 0.0f;
@@ -246,10 +265,10 @@ bool openpbr_sample_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_
         valid_sample = openpbr_sample_lobe(lobe.metal_mms_lobe, remapped_rand, view_direction, light_direction, weight, pdf, sampled_type);
     else if (selected_lobe_index == OpenPBR_DiffuseLobeIndex)
         valid_sample = openpbr_sample_lobe(lobe.diffuse_lobe, remapped_rand, view_direction, light_direction, weight, pdf, sampled_type);
-    else if (selected_lobe_index == OpenPBR_ThinWallSpecularTransLobeIndex)
+    else if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) && selected_lobe_index == OpenPBR_ThinWallSpecularTransLobeIndex)
         valid_sample =
             openpbr_sample_lobe(lobe.thin_wall_specular_trans_lobe, remapped_rand, view_direction, light_direction, weight, pdf, sampled_type);
-    else if (selected_lobe_index == OpenPBR_ThinWallDiffuseTransLobeIndex)
+    else if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) && selected_lobe_index == OpenPBR_ThinWallDiffuseTransLobeIndex)
         valid_sample =
             openpbr_sample_lobe(lobe.thin_wall_diffuse_trans_lobe, remapped_rand, view_direction, light_direction, weight, pdf, sampled_type);
     else
@@ -289,14 +308,14 @@ bool openpbr_sample_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_
             bsdf_cos = openpbr_add_diffuse_specular(bsdf_cos, openpbr_calculate_lobe_value(lobe.diffuse_lobe, view_direction, light_direction));
             pdf += lobe.lobe_weights[OpenPBR_DiffuseLobeIndex] * openpbr_calculate_lobe_pdf(lobe.diffuse_lobe, view_direction, light_direction);
         }
-        if (selected_lobe_index != OpenPBR_ThinWallSpecularTransLobeIndex)
+        if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) && selected_lobe_index != OpenPBR_ThinWallSpecularTransLobeIndex)
         {
             bsdf_cos = openpbr_add_diffuse_specular(
                 bsdf_cos, openpbr_calculate_lobe_value(lobe.thin_wall_specular_trans_lobe, view_direction, light_direction));
             pdf += lobe.lobe_weights[OpenPBR_ThinWallSpecularTransLobeIndex] *
                    openpbr_calculate_lobe_pdf(lobe.thin_wall_specular_trans_lobe, view_direction, light_direction);
         }
-        if (selected_lobe_index != OpenPBR_ThinWallDiffuseTransLobeIndex)
+        if (OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) && selected_lobe_index != OpenPBR_ThinWallDiffuseTransLobeIndex)
         {
             bsdf_cos = openpbr_add_diffuse_specular(bsdf_cos,
                                                     openpbr_calculate_lobe_value(lobe.thin_wall_diffuse_trans_lobe, view_direction, light_direction));
@@ -329,7 +348,9 @@ float openpbr_estimate_lobe_contribution(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CO
     for (int lobe_index = 0; lobe_index < OpenPBR_NumBaseLobes; ++lobe_index)
     {
         if ((!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableTranslucency) && lobe_index == OpenPBR_DielectricMMSLobeIndex) ||
-            (!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic) && lobe_index == OpenPBR_MetalMMSLobeIndex))
+            (!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableMetallic) && lobe_index == OpenPBR_MetalMMSLobeIndex) ||
+            (!OPENPBR_GET_SPECIALIZATION_CONSTANT(EnableThinWall) &&
+             (lobe_index == OpenPBR_ThinWallSpecularTransLobeIndex || lobe_index == OpenPBR_ThinWallDiffuseTransLobeIndex)))
             continue;
 
         result += lobe.lobe_weights[lobe_index];

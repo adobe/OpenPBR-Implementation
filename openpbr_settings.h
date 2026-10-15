@@ -253,13 +253,14 @@
 //
 // OpenPBR uses feature toggles to eliminate dead code paths for disabled features at
 // compile or specialization time:
-//   EnableSheenAndCoat, EnableDispersion, EnableTranslucency, EnableMetallic
+//   EnableSheenAndCoat, EnableDispersion, EnableTranslucency, EnableMetallic,
+//   EnableThinFilm, EnableThinWall
 //
 // A single macro controls access:
 //
 //   OPENPBR_GET_SPECIALIZATION_CONSTANT(name)
 //       Default: true
-//       "name" is one of the four toggle names listed above, passed as a token.
+//       "name" is one of the six toggle names listed above, passed as a token.
 //       Override to return the corresponding bool through your renderer's
 //       specialization constant pipeline (Vulkan layout(constant_id),
 //       Metal function_constant, CPU runtime lookup, etc.).
