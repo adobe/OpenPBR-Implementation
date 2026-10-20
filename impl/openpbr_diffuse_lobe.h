@@ -149,8 +149,11 @@ void openpbr_initialize_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_INOUT(OpenPBR_
     lobe.specular_alpha = specular_alpha;
     lobe.specular_eta_t_over_eta_i = specular_eta_t_over_eta_i;
 
-    const float cos_in = dot(view_direction, lobe.normal_ff);
-    OPENPBR_ASSERT(cos_in >= 0.0f, "Input normal must be face-forwarded");
+    const float unclamped_cos_in = dot(view_direction, lobe.normal_ff);
+    // At grazing angles, FMA contraction can make this dot product disagree in sign with
+    // earlier face-forwarding checks, including the thin-wall transmission guard.
+    OPENPBR_ASSERT(unclamped_cos_in > -1e-5f, "Input normal must be face-forwarded");
+    const float cos_in = max(0.0f, unclamped_cos_in);
 
     // In the terminology of the original ASM ECD lobe, this calculates (1 - L) / (1 - T).
     // (1 - V) is multiplied in later. TODO: Check terminology.
