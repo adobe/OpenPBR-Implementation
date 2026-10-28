@@ -867,7 +867,8 @@ void openpbr_prepare_lobes(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPB
         //       if both face-forwarded input normals are nearly coplanar.
         //       If any of these cases occurs in practice, we should use the regular normalize function and/or fall back
         //       to the base normal; for now, we just assert.
-        OPENPBR_ASSERT(openpbr_is_normalized(fuzz_normal_ff) && dot(view_direction, fuzz_normal_ff) >= 0.0f,
+        // At grazing angles, FMA contraction can make this dot product disagree in sign with earlier face-forwarding checks.
+        OPENPBR_ASSERT(openpbr_is_normalized(fuzz_normal_ff) && dot(view_direction, fuzz_normal_ff) > -1e-5f,
                        "Fuzz normal must be a face-forwarded unit vector");
 
         openpbr_initialize_lobe(prepared.fuzz_lobe,
