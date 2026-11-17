@@ -469,8 +469,11 @@ OpenPBR_ThinFilmResults openpbr_desaturate_thin_film_reflectance(const vec3 diel
                                                                  const float thin_film_thickness_nm,
                                                                  const float idoth)
 {
+    // Representative empirical constant. Ideally this would depend on the path tracer's wavelength distributions and the film and base IORs.
+    OPENPBR_CONSTEXPR_LOCAL float DesaturationPerNm = 0.0005f;
+
     OpenPBR_ThinFilmResults desaturated_reflectance;
-    const float thin_film_desaturation_scale = min(sqrt(thin_film_thickness_nm * 0.001f * idoth), 1.0f);
+    const float thin_film_desaturation_scale = min(sqrt(thin_film_thickness_nm * DesaturationPerNm * idoth), 1.0f);
 
     desaturated_reflectance.reflectance_dielectric =
         mix(dielectric_reflectance, vec3(openpbr_average(dielectric_reflectance)), thin_film_desaturation_scale);
