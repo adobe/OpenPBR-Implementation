@@ -1106,15 +1106,12 @@ vec4 openpbr_translucent_shadow_weight_and_prob(OPENPBR_ADDRESS_SPACE_THREAD OPE
     {
         if (resolved_inputs.coat_weight > 0.0f && openpbr_min3(resolved_inputs.coat_color) < 1.0f)
         {
-            // Incorporate the coat weight into the coat tint.
-            const vec3 fractional_coat_color = (resolved_inputs.coat_weight < 1.0f)
-                                                   ? mix(vec3(1.0f), resolved_inputs.coat_color, resolved_inputs.coat_weight)
-                                                   : resolved_inputs.coat_color;
+            // The coat color is the tint of two passages through the coat, so one passage tints by its square root.
+            const vec3 sqrt_coat_color = sqrt(resolved_inputs.coat_color);
 
-            // The square root of the coat tint is applied upon each passage through the coat,
-            // consistent with the logic in the coating lobes (albeit simplified).
-            const vec3 sqrt_fractional_coat_color = sqrt(fractional_coat_color);
-            final_transmission *= sqrt_fractional_coat_color;
+            // Incorporate the coat weight into the coat tint. The coat weight is the fraction of the surface that the coat covers,
+            // so it blends the tint of each passage, as openpbr_coat_passage_color_multiplier() does at normal incidence.
+            final_transmission *= mix(vec3(1.0f), sqrt_coat_color, resolved_inputs.coat_weight);
         }
     }
 
