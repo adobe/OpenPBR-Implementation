@@ -176,14 +176,11 @@ float openpbr_calculate_lobe_pdf(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(
         const vec3 half_vector = openpbr_fast_normalize(view_direction + light_direction);
 
         const float idoth = dot(view_direction, half_vector);
-        const float odoth = dot(light_direction, half_vector);
-
-        // Return invalid PDF if half vector rounding error would result in negative PDF
-        if (idoth * odoth < 0.0f)
-            return 0.0f;
 
         const float D = openpbr_eval_ggx(lobe.microfacet_distr, half_vector, lobe.normal_ff);
-        const float other_terms = idoth / (4.0f * odoth * idotn);
+        // Simplified from idoth / (4 * odoth * idotn), since idoth == odoth for a reflection.
+        // Computing their ratio would only add rounding error, which can make it negative at grazing angles.
+        const float other_terms = 1.0f / (4.0f * idotn);
         const float F_prob = openpbr_reflection_probability(lobe.refl_trans_coeff, lobe.path_throughput, abs(idoth));
 
         const float F_prob_D_other_terms = F_prob * D * other_terms;
@@ -302,11 +299,6 @@ bool openpbr_sample_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_
             return false;
         }
 
-        const float odoth = dot(light_direction, half_vector);
-
-        // If the input normal and view direction are normalized, this assertion should never fail.
-        OPENPBR_ASSERT(odoth >= 0.0f, "odoth is expected to be non-negative");
-
         const float G_shadowing = openpbr_eval_smith_g1(lobe.microfacet_distr, light_direction, odotn);
         weight = openpbr_make_diffuse_specular_from_specular((F_refl * (1.0f / P_refl)) * G_shadowing);
 
@@ -318,7 +310,9 @@ bool openpbr_sample_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OpenPBR_
         }
 
         const float G_masking = openpbr_eval_smith_g1(lobe.microfacet_distr, view_direction, idotn);
-        pdf = P_refl * D * G_masking * idoth / (4.0f * odoth * idotn);
+        // Simplified from P_refl * D * G_masking * idoth / (4 * odoth * idotn), since idoth == odoth for a reflection.
+        // Computing their ratio would only add rounding error, which can make it negative at grazing angles.
+        pdf = P_refl * D * G_masking / (4.0f * idotn);
 
         // It's very important to return the correct type to ensure correct treatment by outside systems.
         sampled_type = OpenPBR_BsdfLobeTypeGlossy | OpenPBR_BsdfLobeTypeReflection;
