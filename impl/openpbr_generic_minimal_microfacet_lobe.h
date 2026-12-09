@@ -94,15 +94,10 @@ float openpbr_calculate_lobe_pdf(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(
     {
         const vec3 half_vector = openpbr_fast_normalize(view_direction + light_direction);
 
-        const float idoth = dot(view_direction, half_vector);
-        const float odoth = dot(light_direction, half_vector);
-
-        // Return invalid PDF if half vector rounding error would result in negative PDF
-        if (idoth * odoth < 0.0f)
-            return 0.0f;
-
         const float D = openpbr_eval_ggx(lobe.microfacet_distr, half_vector, lobe.normal_ff);
-        const float other_terms = idoth / (4.0f * odoth * idotn);
+        // Simplified from idoth / (4 * odoth * idotn), since idoth == odoth for a reflection.
+        // Computing their ratio would only add rounding error, which can make it negative at grazing angles.
+        const float other_terms = 1.0f / (4.0f * idotn);
 
         const float D_other_terms = D * other_terms;
 
@@ -149,8 +144,6 @@ bool openpbr_sample_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OPENPBR_
         return false;
     }
 
-    const float odoth = dot(light_direction, half_vector);
-
     const vec3 F_refl = openpbr_reflection_coefficient(lobe.refl_trans_coeff, idoth);
     const float G_shadowing = openpbr_eval_smith_g1(lobe.microfacet_distr, light_direction, odotn);
     weight = openpbr_make_diffuse_specular_from_specular(F_refl * G_shadowing);
@@ -163,7 +156,9 @@ bool openpbr_sample_lobe(OPENPBR_ADDRESS_SPACE_THREAD OPENPBR_CONST_REF(OPENPBR_
     }
 
     const float G_masking = openpbr_eval_smith_g1(lobe.microfacet_distr, view_direction, idotn);
-    pdf = D * G_masking * idoth / (4.0f * odoth * idotn);
+    // Simplified from D * G_masking * idoth / (4 * odoth * idotn), since idoth == odoth for a reflection.
+    // Computing their ratio would only add rounding error, which can make it negative at grazing angles.
+    pdf = D * G_masking / (4.0f * idotn);
 
     // It's very important to return the correct type to ensure correct treatment by outside systems.
     sampled_type = openpbr_get_lobe_type(lobe);
